@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Página de Ajedrez - Practicar</title>
+  <style>
+    :root{
+      --dark:#0f1720; /* fondo general */
+      --panel:#0b1220; /* paneles */
+      --light-square:#1f2937;
+      --dark-square:#111827;
+      --accent:#f59e0b;
+      --text:#e6eef6;
+      --highlight: rgba(245,158,11,0.18);
+      --board-size: min(84vw, 640px);
+    }
+    html,body{height:100%;margin:0;background:linear-gradient(180deg,var(--dark),#07101a);color:var(--text);font-family:Inter,Segoe UI,Roboto,Arial,sans-serif}
+    .container{max-width:1100px;margin:24px auto;padding:16px;display:grid;grid-template-columns: 1fr 360px;gap:20px}
+    header{grid-column:1 / -1;display:flex;align-items:center;gap:12px}
+    h1{font-size:20px;margin:0}
+    p.lead{margin:4px 0 0;color:#9fb0c8}
+
+    /* tablero */
+    .board-wrap{background:var(--panel);padding:14px;border-radius:12px;box-shadow:0 8px 24px rgba(2,6,23,0.6)}
+    .board{width:var(--board-size);height:var(--board-size);display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);border-radius:8px;overflow:hidden;touch-action:none}
+    .square{display:flex;align-items:center;justify-content:center;font-size:28px;user-select:none}
+    .sq-dark{background:var(--dark-square)}
+    .sq-light{background:var(--light-square)}
+    .square.highlight{box-shadow:inset 0 0 0 4px rgba(245,158,11,0.16)}
+    .square.can-move::after{content:'';width:12px;height:12px;border-radius:50%;background:var(--accent);opacity:0.95}
+    .coords{display:flex;justify-content:space-between;margin-top:8px;color:#93b1c9;font-size:13px}
+
+    /* panel derecho */
+    .side{background:var(--panel);padding:14px;border-radius:12px;box-shadow:0 8px 24px rgba(2,6,23,0.6)}
+    .side h2{margin-top:0}
+    button{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--text);padding:8px 10px;border-radius:8px;cursor:pointer}
+    .controls{display:flex;gap:8px;flex-wrap:wrap}
+    .status{margin:10px 0;padding:10px;background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent);border-radius:8px;font-size:14px}
+    .rules{font-size:14px;line-height:1.45;color:#cfe3f7}
+    .muted{color:#8ea7bf;font-size:13px}
+
+    /* responsive */
+    @media (max-width:960px){.container{grid-template-columns:1fr;}.side{order:2}.board-wrap{order:1}}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div style="display:flex;flex-direction:column">
+        <h1>Página de Ajedrez — Practicar</h1>
+        <p class="lead">Tablero interactivo para <strong>dos jugadores local</strong>, reglas básicas y diseño oscuro. Abre este archivo en tu navegador.</p>
+      </div>
+    </header>
+
+    <section class="board-wrap">
+      <div id="board" class="board"></div>
+      <div class="coords" style="width:var(--board-size)">
+        <div>8 7 6 5 4 3 2 1</div>
+        <div style="display:flex;gap:8px">a b c d e f g h</div>
+      </div>
+    </section>
+
+    <aside class="side">
+      <h2>Controles</h2>
+      <div class="controls">
+        <button id="resetBtn">Reiniciar</button>
+        <button id="flipBtn">Girar tablero</button>
+        <button id="undoBtn">Deshacer</button>
+      </div>
+      <div class="status" id="status">Turno: <strong id="turnLabel">Blancas</strong></div>
+
+      <h2>Reglas básicas</h2>
+      <div class="rules">
+        <ul>
+          <li>Se juega por turnos: <strong>blancas</strong> mueven primero.</li>
+          <li>Haz clic en una pieza y luego en la casilla destino para mover.</li>
+          <li>Se aplican movimientos básicos para peones, torres, alfiles, caballos, dama y rey (sin enroque ni jaque mate automático).</li>
+          <li>Promoción de peón a dama automática al llegar a la última fila.</li>
+        </ul>
+      </div>
+      <p class="muted">Diseñado para uso educativo: simple, offline y fácil de adaptar.</p>
+    </aside>
+  </div>
+
+<script>
+// Representación del tablero: filas 8->1 y columnas a->h
+const initialFEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
+const boardEl = document.getElementById('board');
+let board = [];
+let selected = null;
+let whiteToMove = true;
+let flipped = false;
+let history = [];
+
+const PIECES = {
+  p: '\u265F', // pawn black
+  r: '\u265C',
+  n: '\u265E',
+  b: '\u265D',
+  q: '\u265B',
+  k: '\u265A',
+  P: '\u2659', // pawn white
+  R: '\u2656',
+  N: '\u2658',
+  B: '\u2657',
+  Q: '\u2655',
+  K: '\u2654'
+};
+
+function parseFEN(fen){
+  const rows = fen.split('/');
+  const out = [];
+  for(let r=0;r<8;r++){
+    const row = rows[r];
+    let file=0;
+    out[r]=[];
+    for(const ch of row){
+      if(/[1-8]/.test(ch)){
+        const cnt = parseInt(ch,10);
+        for(let i=0;i<cnt;i++) out[r][file++] = null;
+      } else {
+        out[r][file++] = ch;
+      }
+    }
+  }
+  return out;
+}
+
+function fenToBoardArray(fen){
+  // FEN rows go from 8->1; we'll store 0..7 as 8..1
+  const parsed = parseFEN(fen);
+  return parsed;
+}
+
+function render(){
+  boardEl.innerHTML='';
+  // show 8 rows - board is 8x8 grid
+  for(let r=0;r<8;r++){
+    for(let c=0;c<8;c++){
+      const sq = document.createElement('div');
+      const rank = flipped ? r+1 : 8 - r;
+      const file = flipped ? 8 - c : c+1;
+      sq.className = 'square ' + (((r+c)%2===0)?'sq-light':'sq-dark');
+      sq.dataset.r = r; sq.dataset.c = c;
+      const piece = board[r][c];
+      if(piece){
+        const span = document.createElement('span');
+        span.textContent = PIECES[piece] || '?';
+        span.style.fontSize = '36px';
+        sq.appendChild(span);
+      }
+      sq.addEventListener('click', onSquareClick);
+      boardEl.appendChild(sq);
+    }
+  }
+  updateStatus();
+}
+
+function coordToAlgebraic(r,c){
+  const file = String.fromCharCode('a'.charCodeAt(0)+c);
+  const rank = 8 - r;
+  return file+rank;
+}
+
+function onSquareClick(e){
+  const r = parseInt(this.dataset.r,10);
+  const c = parseInt(this.dataset.c,10);
+  const piece = board[r][c];
+  if(selected){
+    // attempt move
+    if(selected.r===r && selected.c===c){
+      selected=null; clearHighlights(); render(); return;
+    }
+    const moves = legalMovesFor(selected.r, selected.c);
+    const ok = moves.some(m=>m.r===r && m.c===c);
+    if(ok){
+      makeMove(selected.r, selected.c, r, c);
+      selected=null; clearHighlights(); render();
+    } else {
+      // if clicking on another own piece, change selection
+      if(piece && isWhitePiece(piece)===whiteToMove){
+        selected={r,c}; highlightMoves(r,c);
+      } else {
+        // invalid target
+        flashSquare(r,c);
+      }
+    }
+  } else {
+    if(piece && isWhitePiece(piece)===whiteToMove){
+      selected={r,c}; highlightMoves(r,c);
+    }
+  }
+}
+
+function flashSquare(r,c){
+  const idx = r*8 + c;
+  const el = boardEl.children[idx];
+  el.classList.add('highlight');
+  setTimeout(()=>el.classList.remove('highlight'),300);
+}
+
+function clearHighlights(){
+  Array.from(boardEl.children).forEach(ch=>{ ch.classList.remove('can-move'); ch.classList.remove('highlight');});
+}
+
+function highlightMoves(r,c){
+  clearHighlights();
+  const moves = legalMovesFor(r,c);
+  moves.forEach(m=>{
+    const idx = m.r*8 + m.c;
+    const el = boardEl.children[idx];
+    el.classList.add('can-move');
+  });
+}
+
+function makeMove(sr,sc,tr,tc){
+  // push history
+  history.push(JSON.stringify({board:board,whiteToMove}));
+  let piece = board[sr][sc];
+  board[tr][tc] = piece;
+  board[sr][sc] = null;
+  // pawn promotion (simple): if pawn reaches last rank
+  if(piece==='P' && tr===0) board[tr][tc] = 'Q';
+  if(piece==='p' && tr===7) board[tr][tc] = 'q';
+  whiteToMove = !whiteToMove;
+  updateStatus();
+}
+
+function undo(){
+  if(history.length===0) return;
+  const last = JSON.parse(history.pop());
+  board = last.board;
+  whiteToMove = last.whiteToMove;
+  selected=null; clearHighlights(); render();
+}
+
+function reset(){
+  history = [];
+  board = fenToBoardArray(initialFEN);
+  whiteToMove = true; selected=null; clearHighlights(); render();
+}
+
+function flip(){ flipped = !flipped; render(); }
+
+function updateStatus(){
+  const label = document.getElementById('turnLabel');
+  label.textContent = whiteToMove ? 'Blancas' : 'Negras';
+}
+
+function isWhitePiece(p){
+  if(!p) return null;
+  return p === p.toUpperCase();
+}
+
+// Basic move generation (no check detection)
+function legalMovesFor(r,c){
+  const p = board[r][c];
+  if(!p) return [];
+  const white = isWhitePiece(p);
+  const moves = [];
+  const directions = {
+    N:[[-1,0]],
+    B:[[-1,-1],[-1,1],[1,-1],[1,1]],
+    R:[[-1,0],[1,0],[0,-1],[0,1]],
+    Q:[[-1,-1],[-1,1],[1,-1],[1,1],[-1,0],[1,0],[0,-1],[0,1]]
+  };
+  const addIf=(rr,cc)=>{ if(rr<0||rr>7||cc<0||cc>7) return false; const target=board[rr][cc]; if(!target){ moves.push({r:rr,c:cc}); return true;} if(isWhitePiece(target)!==white){ moves.push({r:rr,c:cc}); } return false; };
+
+  const lower = p.toLowerCase();
+  if(lower==='p'){
+    const dir = white? -1 : 1;
+    const startRank = white?6:1;
+    // one forward
+    if(inBounds(r+dir,c) && !board[r+dir][c]) moves.push({r:r+dir,c});
+    // two forward from start
+    if(r===startRank && !board[r+dir][c] && !board[r+2*dir][c]) moves.push({r:r+2*dir,c});
+    // captures
+    for(const dc of [-1,1]){
+      const rr = r+dir, cc = c+dc;
+      if(inBounds(rr,cc) && board[rr][cc] && isWhitePiece(board[rr][cc])!==white) moves.push({r:rr,c:cc});
+    }
+    return moves;
+  }
+  if(lower==='n'){
+    const deltas = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+    for(const d of deltas){ const rr=r+d[0], cc=c+d[1]; if(inBounds(rr,cc) && (!board[rr][cc] || isWhitePiece(board[rr][cc])!==white)) moves.push({r:rr,c:cc}); }
+    return moves;
+  }
+  if(lower==='b' || lower==='r' || lower==='q'){
+    const dirs = lower==='b'?directions.B : lower==='r'?directions.R : directions.Q;
+    for(const d of dirs){
+      let rr=r+d[0], cc=c+d[1];
+      while(inBounds(rr,cc)){
+        if(!board[rr][cc]){ moves.push({r:rr,c:cc}); rr+=d[0]; cc+=d[1]; continue; }
+        if(isWhitePiece(board[rr][cc])!==white) moves.push({r:rr,c:cc});
+        break;
+      }
+    }
+    return moves;
+  }
+  if(lower==='k'){
+    for(const d of [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]]){
+      const rr=r+d[0], cc=c+d[1]; if(inBounds(rr,cc) && (!board[rr][cc] || isWhitePiece(board[rr][cc])!==white)) moves.push({r:rr,c:cc});
+    }
+    return moves;
+  }
+  return moves;
+}
+
+function inBounds(r,c){ return r>=0 && r<8 && c>=0 && c<8; }
+
+// Init
+reset();
+
+// Buttons
+document.getElementById('resetBtn').addEventListener('click', ()=>{ reset(); });
+document.getElementById('flipBtn').addEventListener('click', ()=>{ flip(); });
+document.getElementById('undoBtn').addEventListener('click', ()=>{ undo(); });
+
+// Keyboard shortcuts: z = undo, r = reset, f = flip
+window.addEventListener('keydown', (e)=>{
+  if(e.key==='z') undo();
+  if(e.key==='r') reset();
+  if(e.key==='f') flip();
+});
+
+</script>
+</body>
+</html>
+
